@@ -1,6 +1,6 @@
 # 10x AWS Retriever Terraform Module
 
-This Terraform module simplifies the deployment of AWS resources for the 10x retriever infrastructure. It deploys four SQS queues that mirror the queues consumed by the run-quarkus server: index, query, sub-query, and stream queues.
+This Terraform module simplifies the deployment of AWS resources for the [Log10x](https://www.log10x.com/?utm_source=github&utm_medium=readme&utm_campaign=terraform-aws-tenx-retriever-infra&utm_content=hero) retriever infrastructure. It deploys four SQS queues that mirror the queues consumed by the run-quarkus server: index, query, sub-query, and stream queues.
 
 ## Features
 
