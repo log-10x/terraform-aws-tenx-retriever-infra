@@ -1,25 +1,10 @@
-# 10x AWS Retriever Terraform Module
+# terraform-aws-tenx-retriever-infra
 
-This Terraform module simplifies the deployment of AWS resources for the 10x retriever infrastructure. It deploys four SQS queues that mirror the queues consumed by the run-quarkus server: index, query, sub-query, and stream queues.
+Creates the AWS resources the Log10x Retriever needs: four SQS queues, the S3 buckets for logs and index, and the S3 event that starts indexing when a log file arrives.
 
-## Features
-
-- Deploys four AWS SQS queues for the 10x retriever (index, query, sub-query, and stream).
-- Configurable queue settings including visibility timeout, message retention, and message size limits.
-- Long polling enabled by default (20 seconds) to match run-quarkus SqsConsumer configuration.
-- **Automatic S3-triggered indexing**: Creates S3 buckets and sends S3 event notifications directly to SQS when files are uploaded.
-- **CloudWatch Logs**: Optionally creates a CloudWatch Logs log group for query event logging (progress, diagnostics, errors).
-- Supports user-defined tags for resource management.
-
-## Prerequisites
-
-- **Terraform**: Version >= 1.0
-- **AWS Provider**: Version 6.3.0
-- **AWS Credentials**: Configured with appropriate permissions to create SQS queues and S3 buckets.
+To deploy the Retriever itself to EKS as well, use [`terraform-aws-tenx-retriever`](https://registry.terraform.io/modules/log-10x/tenx-retriever/aws), which includes this module.
 
 ## Usage
-
-This module is published on Terraform Cloud and can be used directly in your Terraform configuration:
 
 ```hcl
 module "tenx-retriever-infra" {
@@ -33,19 +18,33 @@ module "tenx-retriever-infra" {
 }
 ```
 
-## Providers
-
-This module requires the AWS provider, configured as follows:
-
 ```hcl
 provider "aws" {
   region = "us-west-2"  # or your preferred region
 }
 ```
 
+The [examples](examples/) cover default settings, existing buckets and production.
+
+## What it creates
+
+- Four SQS queues: index, query, sub-query and stream, with long polling of 20 seconds by default
+- S3 buckets for source files and index results, or the use of your existing ones
+- An S3 event notification that sends each new file straight to the index queue
+- A CloudWatch log group for query events (optional)
+- CloudWatch metrics from that log group
+
+Every resource carries your tags plus `terraform-module`, `terraform-module-version` and `managed-by`.
+
+## Prerequisites
+
+- **Terraform**: Version >= 1.0
+- **AWS Provider**: Version 6.3.0
+- **AWS Credentials**: Configured with appropriate permissions to create SQS queues and S3 buckets.
+
 ## Inputs
 
-The following input variables are supported:
+All four queues share the queue settings below.
 
 | Name                                | Description                                                              | Type          | Default             | Required |
 |-------------------------------------|--------------------------------------------------------------------------|---------------|---------------------|----------|
@@ -76,7 +75,7 @@ The following input variables are supported:
 
 ## Outputs
 
-The module provides the following outputs for application configuration:
+Set each variable in the last column from the matching output:
 
 | Name                        | Description                                                      | Used For |
 |-----------------------------|------------------------------------------------------------------|----------|
@@ -92,9 +91,9 @@ The module provides the following outputs for application configuration:
 | `observability_metric_namespace` | CloudWatch namespace where retriever observability metrics are published (empty when metrics are disabled) | Consumer-side alarm/dashboard wiring |
 | `observability_metric_names`   | Map of canonical metric names (`stack_overflow`, `scan_complete`, `stream_worker_complete`, `stream_worker_skipped`, `results_writer_complete`, `launch_failed`, `bloom_blobs_scanned`, `bloom_blobs_matched`). Empty values when metrics are disabled. | Consumer-side alarm/dashboard wiring |
 
-## Example Configuration
+Set `tenx.quarkus.index.write.container` to the `index_write_container` output. If it is not set, results go to `{source-bucket}/tenx-index`.
 
-Below is an example of how to use this module with custom settings:
+## Example with custom settings
 
 ```hcl
 module "tenx-retriever-infra" {
@@ -129,63 +128,9 @@ module "tenx-retriever-infra" {
 }
 ```
 
-## Module Details
+## How indexing starts
 
-- **SQS Queues**: Creates four standard SQS queues that mirror the queues consumed by run-quarkus:
-  - **Index Queue**: Processes index/indexing requests via `IndexSqsConsumer`
-  - **Query Queue**: Processes query requests via `QuerySqsConsumer`
-  - **Sub-Query Queue**: Processes sub-query (scan) requests dispatched by query coordinators
-  - **Stream Queue**: Processes stream requests that fetch and transform matching events
-- **S3 Automatic Indexing**: When files matching the configured prefix/suffix are uploaded to the source bucket:
-  1. S3 sends an event notification directly to the index SQS queue
-  2. `IndexSqsConsumer` in run-quarkus receives the S3 event notification
-  3. The consumer parses the S3 event and converts it to an `IndexRequest`
-  4. Indexing proceeds with the extracted bucket/object information
-- **Direct S3 → SQS Integration**: No Lambda required - S3 sends events directly to SQS with proper IAM permissions
-- **CloudWatch Logs**: Optionally creates a CloudWatch Logs log group for query event logging. When configured, query coordinators and stream workers write progress, diagnostic, and error events to this log group. Each query creates log streams named `{queryID}/{workerID}`. Set `tenx_retriever_create_query_log_group = false` to use an existing log group managed outside this module.
-- **Observability Metrics**: When the query log group is configured, the module also creates CloudWatch metric filters that translate retriever log lines into queryable metrics (per-stage progress, failure counts, bloom filter efficiency, crash detection). See [Observability Metrics](#observability-metrics) below. Toggle via `tenx_retriever_enable_observability_metrics`.
-- **Bucket Management**: Optionally creates S3 buckets for source files and indexing results, or uses existing buckets
-- **Tags**: User-supplied tags are merged with default tags (`terraform-module`, `terraform-module-version`, `managed-by`) for resource identification.
-- **Configurable Parameters**: Supports customization of queue behavior including visibility timeout, message retention, and long polling settings.
-- **Long Polling**: Defaults to 20 seconds to match the run-quarkus SqsConsumer configuration for efficient message retrieval.
-
-## Notes
-
-- Queue names default to match the LocalStack development setup: `my-index-queue`, `my-query-queue`, `my-subquery-queue`, `my-stream-queue`.
-- All four queues share the same configuration parameters (visibility timeout, retention, etc.) by design.
-- The queue URLs should be configured in the run-quarkus application using environment variables:
-  - `TENX_QUARKUS_INDEX_QUEUE_URL`
-  - `TENX_QUARKUS_QUERY_QUEUE_URL`
-  - `TENX_QUARKUS_SUBQUERY_QUEUE_URL`
-  - `TENX_QUARKUS_STREAM_QUEUE_URL`
-
-### S3 Indexing Workflow
-
-When a file is uploaded to the source bucket (e.g., `s3://my-tenx-index-bucket/app/myfile.log`):
-
-1. S3 sends an event notification directly to the index SQS queue
-2. The S3 event notification contains:
-   ```json
-   {
-     "Records": [{
-       "eventName": "ObjectCreated:Put",
-       "s3": {
-         "bucket": {"name": "my-tenx-index-bucket"},
-         "object": {"key": "app/myfile.log"}
-       }
-     }]
-   }
-   ```
-3. `IndexSqsConsumer` in run-quarkus receives the S3 event
-4. The consumer parses the event and creates an `IndexRequest`:
-   - `indexObjectStorageName`: "AWS" (hardcoded)
-   - `indexReadContainer`: Extracted from S3 event bucket name
-   - `indexReadObject`: Extracted from S3 event object key
-   - `indexWriteContainer`: From config property `tenx.quarkus.index.write.container`, or defaults to `{source-bucket}/tenx-index`
-5. Indexing proceeds and results are written to the configured write container path
-
-**Quarkus Configuration:**
-Set the `tenx.quarkus.index.write.container` property to specify where indexing results should be written. If not set, results will be written to `{source-bucket}/tenx-index`.
+Upload a file under the trigger prefix, and S3 queues it for indexing. Results go to the results bucket under `tenx_retriever_index_results_path`.
 
 ### Bucket Configuration Options
 
@@ -195,28 +140,28 @@ Set the `tenx.quarkus.index.write.container` property to specify where indexing 
 
 ### Log Group Configuration Options
 
-- **Module-managed (default)**: Set `tenx_retriever_query_log_group_name` to a name; the module creates the log group with the configured retention.
-- **Bring your own**: Set `tenx_retriever_query_log_group_name` AND `tenx_retriever_create_query_log_group = false`. The log group must already exist (managed elsewhere); the module wires IAM and the JVM to use it. The `query_log_group_arn` output is computed from name + region + account in this case.
-- **Disabled**: Leave `tenx_retriever_query_log_group_name` empty. No log group is created, query event logging is disabled, and observability metric filters are skipped.
+- **Module-managed (default)**: Set `tenx_retriever_query_log_group_name`. The module creates the log group with the configured retention.
+- **Bring your own**: Also set `tenx_retriever_create_query_log_group = false`. The log group must already exist.
+- **Disabled**: Leave `tenx_retriever_query_log_group_name` empty. Query event logging and the metrics are then off.
+
+Each query writes its progress, diagnostics and errors to log streams named `{queryID}/{workerID}`.
 
 ### Observability Metrics
 
-When the query log group is configured AND `tenx_retriever_enable_observability_metrics = true` (default), the module creates eight CloudWatch metric filters that translate retriever log lines into queryable metrics. The retriever already emits these lines for human debugging — the filters republish them as metrics so dashboards and alarms don't need to grep raw log streams.
-
-**Metrics published** (namespace defaults to `Log10x/Retriever`):
+With a query log group set, the module publishes eight CloudWatch metrics in the `Log10x/Retriever` namespace. Turn them off with `tenx_retriever_enable_observability_metrics = false`.
 
 | Metric | Source log line | Use |
 |---|---|---|
-| `StackOverflowCount` | `StackOverflowError` | Crash detection — alarm on any occurrence |
 | `ScanCompleteCount` | `scan complete:` | Per-query throughput |
 | `StreamWorkerCompleteCount` | `stream worker complete:` | Successful stream-worker completions |
-| `StreamWorkerSkippedCount` | `stream worker skipped:` | Workers that exceeded `processingTimeLimit` — alarm on a sustained surge |
+| `StreamWorkerSkippedCount` | `stream worker skipped:` | Workers that exceeded `processingTimeLimit`: alarm on a sustained surge |
 | `ResultsWriterCompleteCount` | `results writer complete:` | Result-write throughput |
-| `LaunchFailedCount` | `could not launch pipeline` | Pipeline configuration / override mismatch — alarm on any occurrence |
-| `BloomBlobsScanned` | `scan complete:` (JSON `$.fields.scanned`) | Numerator + denominator for the bloom false-positive ratio |
-| `BloomBlobsMatched` | `scan complete:` (JSON `$.fields.matched`) | Use metric math `(matched / scanned) * 100` to track effective bloom hit rate |
+| `LaunchFailedCount` | `could not launch pipeline` | Pipeline configuration or override mismatch: alarm on any value above 0 |
+| `BloomBlobsScanned` | `scan complete:` (JSON `$.fields.scanned`) | Denominator of the bloom hit rate |
+| `BloomBlobsMatched` | `scan complete:` (JSON `$.fields.matched`) | Bloom hit rate, as `(matched / scanned) * 100` |
+| `StackOverflowCount` | `StackOverflowError` | Alarm on any value above 0 |
 
-Alarms and dashboards are intentionally NOT created by this module (consumer-specific: alarm thresholds, SNS action ARNs, Grafana workspace, etc.). Reference the metrics from your own terraform via the `observability_metric_namespace` and `observability_metric_names` outputs:
+Build your own alarms and dashboards from the module outputs:
 
 ```hcl
 resource "aws_cloudwatch_metric_alarm" "stack_overflow" {
@@ -233,11 +178,11 @@ resource "aws_cloudwatch_metric_alarm" "stack_overflow" {
 }
 ```
 
-Filter resource names default to a sanitized form of the log group name (e.g. `/tenx/prod/retriever/query` → `tenx-prod-retriever-query-stack-overflow`). Override `tenx_retriever_metric_filter_name_prefix` to maintain naming continuity across module upgrades.
+Metric filter names come from the log group name: `/tenx/prod/retriever/query` gives `tenx-prod-retriever-query-stack-overflow`. Set `tenx_retriever_metric_filter_name_prefix` to keep the names the same across module upgrades.
 
 #### Ordering with a bring-your-own log group
 
-When `tenx_retriever_create_query_log_group = false`, the module references the log group only by name (a string), so Terraform can't infer that the metric filters should be created after the externally-managed log group resource. To wire that ordering explicitly, pass the log group resource via `tenx_retriever_metric_filter_dependencies`:
+Pass the log group resource in `tenx_retriever_metric_filter_dependencies`, so Terraform creates it before the metric filters. Otherwise the first `terraform apply` can fail with `ResourceNotFoundException`.
 
 ```hcl
 resource "aws_cloudwatch_log_group" "retriever_query" {
@@ -257,30 +202,10 @@ module "tenx_retriever_infra" {
 }
 ```
 
-Without this, the first `terraform apply` may schedule the metric filter creation in parallel with (or before) the log group, causing `ResourceNotFoundException` from the CloudWatch Logs API.
-
-For additional details, refer to the module's page on the [Terraform Cloud Registry](https://registry.terraform.io/).
+See also the module on the [Terraform Registry](https://registry.terraform.io/modules/log-10x/tenx-retriever-infra/aws).
 
 ## License
 
 This repository is licensed under the [MIT License](LICENSE).
 
-### Important: Log10x Product License Required
-
-This repository contains infrastructure tooling for Log10x Retriever. While the Terraform module
-itself is open source, **using Log10x requires a commercial license**.
-
-| Component | License |
-|-----------|---------|
-| This repository (Terraform module) | MIT (open source) |
-| Log10x engine and runtime | Commercial license required |
-
-**What this means:**
-- You can freely use, modify, and distribute this Terraform module
-- The Log10x software that consumes this infrastructure requires a paid subscription
-- A valid Log10x API key is required to run the deployed software
-
-**Get Started:**
-- [Log10x Pricing](https://log10x.com/pricing)
-- [Documentation](https://doc.log10x.com)
-- [Contact Sales](mailto:sales@log10x.com)
+The Log10x engine is free on up to 10 nodes with no licence token, and priced per node above that. See [pricing](https://www.log10x.com/pricing).
