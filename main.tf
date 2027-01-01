@@ -1,7 +1,7 @@
 locals {
   tags = merge(var.tenx_retriever_user_supplied_tags, {
     terraform-module         = "tenx-retriever-infra"
-    terraform-module-version = "v1.0.0"
+    terraform-module-version = "v1.0.1"
     managed-by               = "tenx-terraform"
   })
 
