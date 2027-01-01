@@ -2,7 +2,7 @@
 
 Adds Log10x Retriever indexing to S3 buckets you already have.
 
-The module uses your existing buckets and configures an event notification on the source bucket. Bucket policies stay as they are.
+The module uses your existing buckets and configures an event notification on the source bucket. Applying this replaces any event notifications already on the source bucket. Bucket policies stay as they are.
 
 ## What this creates
 
