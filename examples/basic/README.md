@@ -1,15 +1,13 @@
-# Basic Example
+# Basic example
 
-This example demonstrates the simplest way to deploy the 10x retriever infrastructure with default settings.
+Deploys the Log10x Retriever infrastructure with default settings.
 
-## What This Creates
+## What this creates
 
-- Three SQS queues with default names:
-  - `my-index-queue` (for IndexSqsConsumer)
-  - `my-query-queue` (for QuerySqsConsumer)
-  - `my-pipeline-queue` (for PipelineSqsConsumer)
-- One S3 bucket for both source files and indexing results: `my-tenx-index-bucket`
-- S3 event notification that triggers indexing on `.log` files in the `app/` prefix
+- Four SQS queues: `my-index-queue`, `my-query-queue`, `my-subquery-queue` and `my-stream-queue`
+- One S3 bucket for source files and index results: `my-tenx-index-bucket`
+- An S3 event notification that starts indexing for `.log` files under `app/`
+- A CloudWatch log group for query events: `/tenx/my-retriever/query`
 
 ## Usage
 
@@ -19,23 +17,20 @@ terraform plan
 terraform apply
 ```
 
-## Configuring Your Quarkus Application
-
-After applying, use the output values to configure your run-quarkus application:
+## Connect the Retriever
 
 ```bash
 export TENX_QUARKUS_INDEX_QUEUE_URL=$(terraform output -raw index_queue_url)
 export TENX_QUARKUS_QUERY_QUEUE_URL=$(terraform output -raw query_queue_url)
-export TENX_QUARKUS_PIPELINE_QUEUE_URL=$(terraform output -raw pipeline_queue_url)
+export TENX_QUARKUS_SUBQUERY_QUEUE_URL=$(terraform output -raw subquery_queue_url)
+export TENX_QUARKUS_STREAM_QUEUE_URL=$(terraform output -raw stream_queue_url)
 export TENX_QUARKUS_INDEX_WRITE_CONTAINER=$(terraform output -raw index_write_container)
 ```
 
-## Testing S3 Indexing
-
-Upload a log file to trigger automatic indexing:
+## Test indexing
 
 ```bash
 aws s3 cp myfile.log s3://my-tenx-index-bucket/app/myfile.log
 ```
 
-The IndexSqsConsumer will automatically receive an S3 event notification and process the file.
+The Retriever indexes the file.
