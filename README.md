@@ -30,7 +30,7 @@ The [examples](examples/) cover default settings, existing buckets and productio
 
 - Four SQS queues: index, query, sub-query and stream, with long polling of 20 seconds by default
 - S3 buckets for source files and index results, or the use of your existing ones
-- An S3 event notification that sends each new file straight to the index queue
+- An S3 event notification that sends each new matching file straight to the index queue
 - A CloudWatch log group for query events (optional)
 - CloudWatch metrics from that log group
 
@@ -39,7 +39,7 @@ Every resource carries your tags plus `terraform-module`, `terraform-module-vers
 ## Prerequisites
 
 - **Terraform**: Version >= 1.0
-- **AWS Provider**: Version 6.3.0
+- **AWS Provider**: Version >= 6.3.0
 - **AWS Credentials**: Configured with appropriate permissions to create SQS queues and S3 buckets.
 
 ## Inputs
@@ -130,7 +130,7 @@ module "tenx-retriever-infra" {
 
 ## How indexing starts
 
-Upload a file under the trigger prefix, and S3 queues it for indexing. Results go to the results bucket under `tenx_retriever_index_results_path`.
+Upload a file that matches the trigger prefix and suffix (`app/` and `.log` by default), and S3 queues it for indexing. Results go to the results bucket under `tenx_retriever_index_results_path`.
 
 ### Bucket Configuration Options
 
